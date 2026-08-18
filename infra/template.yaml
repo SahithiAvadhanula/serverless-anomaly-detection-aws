@@ -1,0 +1,61 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless anomaly detection pipeline: S3 raw-metrics bucket triggers a Lambda that scores
+  incoming data with a trained Isolation Forest model and alarms on elevated anomaly rate.
+
+Resources:
+  RawMetricsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-raw-metrics"
+
+  ScoredMetricsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-scored-metrics"
+
+  AnomalyScoringFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambda_handler.lambda_handler
+      Runtime: python3.12
+      CodeUri: ../src/
+      MemorySize: 512
+      Timeout: 60
+      Environment:
+        Variables:
+          MODEL_PATH: model.pkl
+          OUTPUT_BUCKET: !Ref ScoredMetricsBucket
+          ANOMALY_RATE_ALARM_THRESHOLD: "0.10"
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref RawMetricsBucket
+        - S3CrudPolicy:
+            BucketName: !Ref ScoredMetricsBucket
+        - CloudWatchPutMetricPolicy: {}
+      Events:
+        NewMetricsFile:
+          Type: S3
+          Properties:
+            Bucket: !Ref RawMetricsBucket
+            Events: s3:ObjectCreated:*
+
+  HighAnomalyRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-high-anomaly-rate"
+      Namespace: DataPipeline/AnomalyDetection
+      MetricName: AnomalyRate
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0.10
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  RawBucketName:
+    Value: !Ref RawMetricsBucket
+  ScoredBucketName:
+    Value: !Ref ScoredMetricsBucket
